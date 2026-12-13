@@ -12,5 +12,6 @@ pub use pairing::{
 pub use retention::{RetentionReport, RetentionService};
 pub use transfer::{
     detect_image_mime, ensure_path_within_root, resolve_target_directory, resolve_unique_filepath,
-    sanitize_filename, DEFAULT_MAX_FILE_SIZE_BYTES, MIN_REQUIRED_FREE_DISK_BYTES,
+    sanitize_filename, OutboundFileDescriptor, OutboundTransferService,
+    DEFAULT_MAX_FILE_SIZE_BYTES, MIN_REQUIRED_FREE_DISK_BYTES,
 };

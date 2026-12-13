@@ -61,6 +61,7 @@ fn setup_test_state() -> (
         clipboard: Arc::new(NoopClipboard),
         disk_space: Arc::new(OkDiskSpace),
         default_save_dir: dir.keep(),
+        ws_tx: tokio::sync::broadcast::channel(16).0,
     };
     (state, dev_repo, pairing)
 }

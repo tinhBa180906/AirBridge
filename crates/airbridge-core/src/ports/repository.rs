@@ -49,6 +49,14 @@ pub trait TransferRepository: Send + Sync {
         status: MediaFileStatus,
         copied_to_clipboard: bool,
     ) -> CoreResult<()>;
+    async fn get_media_file(&self, file_id: Uuid) -> CoreResult<Option<MediaFile>>;
+    async fn mark_media_downloaded(
+        &self,
+        file_id: Uuid,
+        now: DateTime<Utc>,
+    ) -> CoreResult<Option<TransferSession>>;
+    async fn cancel_session(&self, session_id: Uuid, now: DateTime<Utc>)
+        -> CoreResult<Vec<String>>;
     async fn list_files_for_session(&self, session_id: Uuid) -> CoreResult<Vec<MediaFile>>;
     async fn list_pending_downloads(&self, now: DateTime<Utc>) -> CoreResult<Vec<MediaFile>>;
     async fn mark_expired_before(&self, cutoff: DateTime<Utc>) -> CoreResult<u64>;

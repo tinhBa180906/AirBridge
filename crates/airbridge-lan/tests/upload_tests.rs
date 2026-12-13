@@ -85,6 +85,7 @@ async fn setup_upload_harness() -> TestHarness {
         clipboard: clipboard.clone(),
         disk_space: disk_space.clone(),
         default_save_dir: save_dir.path().to_path_buf(),
+        ws_tx: tokio::sync::broadcast::channel(16).0,
     };
 
     TestHarness {

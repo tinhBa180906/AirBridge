@@ -1,4 +1,4 @@
-//! Axum LAN HTTP server setup, port fallback binding, and graceful shutdown.
+//! Axum LAN HTTP + WebSocket server setup, port fallback binding, and graceful shutdown.
 
 use std::io::ErrorKind;
 use std::net::{IpAddr, SocketAddr};
@@ -6,10 +6,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::extract::DefaultBodyLimit;
+use axum::http::Request;
 use axum::routing::{get, post};
 use axum::Router;
 use tokio::net::TcpListener;
-use tokio::sync::oneshot;
+use tokio::sync::{broadcast, oneshot};
 use tokio::task::JoinHandle;
 use tower_http::trace::TraceLayer;
 
@@ -19,7 +20,14 @@ use airbridge_core::services::PairingService;
 
 use crate::auth::PairRateLimiter;
 use crate::mdns::MdnsAdvertiser;
-use crate::routes::{health::health_handler, pair::pair_handler, upload::upload_handler};
+use crate::portal::portal_fallback_handler;
+use crate::routes::{
+    download::{ack_handler, download_handler, pending_handler, thumbnail_handler},
+    health::health_handler,
+    pair::pair_handler,
+    upload::upload_handler,
+    ws::{ws_handler, WsServerEvent},
+};
 
 /// Default preferred TCP port for the AirBridge LAN server.
 pub const DEFAULT_LAN_PORT: u16 = 47832;
@@ -35,10 +43,27 @@ pub struct LanAppState {
     pub clipboard: Arc<dyn ClipboardPort>,
     pub disk_space: Arc<dyn DiskSpacePort>,
     pub default_save_dir: PathBuf,
+    pub ws_tx: broadcast::Sender<WsServerEvent>,
 }
 
-/// Builds the Axum [`Router`] for AirBridge LAN endpoints.
+impl LanAppState {
+    /// Broadcasts a real-time event to all connected iOS Safari WebSocket clients.
+    pub fn publish_ws_event(&self, event: WsServerEvent) {
+        let _ = self.ws_tx.send(event);
+    }
+}
+
+/// Builds the Axum [`Router`] for AirBridge LAN endpoints and embedded iOS portal.
 pub fn build_router(state: LanAppState) -> Router {
+    let trace_layer = TraceLayer::new_for_http().make_span_with(|req: &Request<_>| {
+        // Log ONLY method and path (never query string or Authorization header).
+        tracing::info_span!(
+            "http_request",
+            method = %req.method(),
+            path = %req.uri().path(),
+        )
+    });
+
     Router::new()
         .route("/api/v1/health", get(health_handler))
         .route("/api/v1/pair", post(pair_handler))
@@ -46,7 +71,16 @@ pub fn build_router(state: LanAppState) -> Router {
             "/api/v1/transfer/upload",
             post(upload_handler).layer(DefaultBodyLimit::disable()),
         )
-        .layer(TraceLayer::new_for_http())
+        .route("/api/v1/transfer/pending", get(pending_handler))
+        .route(
+            "/api/v1/transfer/thumbnail/{file_id}",
+            get(thumbnail_handler),
+        )
+        .route("/api/v1/transfer/download/{file_id}", get(download_handler))
+        .route("/api/v1/transfer/ack/{file_id}", post(ack_handler))
+        .route("/api/v1/ws", get(ws_handler))
+        .fallback(portal_fallback_handler)
+        .layer(trace_layer)
         .with_state(state)
 }
 

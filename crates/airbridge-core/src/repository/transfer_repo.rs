@@ -264,6 +264,144 @@ impl TransferRepository for SqliteTransferRepository {
             .await
     }
 
+    async fn get_media_file(&self, file_id: Uuid) -> CoreResult<Option<MediaFile>> {
+        self.db
+            .run_blocking(move |conn| {
+                let res = conn
+                    .query_row(
+                        "SELECT file_id, session_id, original_name, stored_path, mime_type,
+                                file_size_bytes, sha256_hash, status, copied_to_clipboard,
+                                is_temp_source, expires_at, created_at
+                         FROM media_files WHERE file_id = ?1",
+                        params![file_id.to_string()],
+                        row_to_media_file,
+                    )
+                    .optional()
+                    .map_err(map_sqlite_err)?;
+                res.transpose()
+            })
+            .await
+    }
+
+    async fn mark_media_downloaded(
+        &self,
+        file_id: Uuid,
+        now: DateTime<Utc>,
+    ) -> CoreResult<Option<TransferSession>> {
+        let now_str = now.to_rfc3339();
+        let file_id_str = file_id.to_string();
+        self.db
+            .run_blocking(move |conn| {
+                let tx = conn.transaction().map_err(map_sqlite_err)?;
+                let session_id_str: Option<String> = tx
+                    .query_row(
+                        "SELECT session_id FROM media_files WHERE file_id = ?1",
+                        params![file_id_str],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(map_sqlite_err)?;
+
+                let Some(sid_str) = session_id_str else {
+                    return Ok(None);
+                };
+
+                tx.execute(
+                    "UPDATE media_files SET status = 'DOWNLOADED' WHERE file_id = ?1",
+                    params![file_id_str],
+                )
+                .map_err(map_sqlite_err)?;
+
+                let remaining_ready: i64 = tx
+                    .query_row(
+                        "SELECT COUNT(*) FROM media_files
+                         WHERE session_id = ?1 AND status = 'READY_FOR_DOWNLOAD'",
+                        params![sid_str],
+                        |row| row.get(0),
+                    )
+                    .map_err(map_sqlite_err)?;
+
+                if remaining_ready == 0 {
+                    tx.execute(
+                        "UPDATE transfer_sessions
+                         SET status = 'COMPLETED', completed_at = ?1
+                         WHERE session_id = ?2 AND status = 'PENDING_DOWNLOAD'",
+                        params![now_str, sid_str],
+                    )
+                    .map_err(map_sqlite_err)?;
+                }
+
+                let session = tx
+                    .query_row(
+                        "SELECT session_id, device_id, direction, total_files,
+                                total_bytes, status, created_at, completed_at
+                         FROM transfer_sessions WHERE session_id = ?1",
+                        params![sid_str],
+                        row_to_session,
+                    )
+                    .optional()
+                    .map_err(map_sqlite_err)?
+                    .transpose()?;
+
+                tx.commit().map_err(map_sqlite_err)?;
+                Ok(session)
+            })
+            .await
+    }
+
+    async fn cancel_session(
+        &self,
+        session_id: Uuid,
+        now: DateTime<Utc>,
+    ) -> CoreResult<Vec<String>> {
+        let sid_str = session_id.to_string();
+        let now_str = now.to_rfc3339();
+        self.db
+            .run_blocking(move |conn| {
+                let tx = conn.transaction().map_err(map_sqlite_err)?;
+
+                let mut temp_paths = Vec::new();
+                {
+                    let mut stmt = tx
+                        .prepare(
+                            "SELECT stored_path FROM media_files
+                             WHERE session_id = ?1
+                               AND status IN ('TRANSFERRING', 'READY_FOR_DOWNLOAD')
+                               AND is_temp_source = 1",
+                        )
+                        .map_err(map_sqlite_err)?;
+                    let rows = stmt
+                        .query_map(params![sid_str], |row| row.get::<_, String>(0))
+                        .map_err(map_sqlite_err)?;
+                    for row in rows {
+                        temp_paths.push(row.map_err(map_sqlite_err)?);
+                    }
+                }
+
+                tx.execute(
+                    "UPDATE media_files
+                     SET status = 'EXPIRED'
+                     WHERE session_id = ?1
+                       AND status IN ('TRANSFERRING', 'READY_FOR_DOWNLOAD')",
+                    params![sid_str],
+                )
+                .map_err(map_sqlite_err)?;
+
+                tx.execute(
+                    "UPDATE transfer_sessions
+                     SET status = 'CANCELLED', completed_at = ?1
+                     WHERE session_id = ?2
+                       AND status IN ('IN_PROGRESS', 'PENDING_DOWNLOAD')",
+                    params![now_str, sid_str],
+                )
+                .map_err(map_sqlite_err)?;
+
+                tx.commit().map_err(map_sqlite_err)?;
+                Ok(temp_paths)
+            })
+            .await
+    }
+
     async fn list_files_for_session(&self, session_id: Uuid) -> CoreResult<Vec<MediaFile>> {
         self.db
             .run_blocking(move |conn| {
@@ -301,7 +439,7 @@ impl TransferRepository for SqliteTransferRepository {
                          FROM media_files
                          WHERE status = 'READY_FOR_DOWNLOAD'
                            AND (expires_at IS NULL OR expires_at > ?1)
-                         ORDER BY created_at ASC",
+                         ORDER BY created_at DESC",
                     )
                     .map_err(map_sqlite_err)?;
                 let rows = stmt

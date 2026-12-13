@@ -2,10 +2,18 @@
 //! and conflict-free file path resolution for AirBridge transfers.
 
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
+use uuid::Uuid;
 
+use crate::domain::entities::{
+    MediaFile, MediaFileStatus, TransferDirection, TransferSession, TransferSessionStatus,
+};
 use crate::domain::error::{CoreError, CoreResult};
+use crate::ports::{SettingsRepository, TransferRepository};
+
+const DEFAULT_PENDING_DOWNLOAD_TTL_MINUTES: i64 = 30;
 
 /// Minimum free disk space required before accepting an incoming upload (500 MB).
 pub const MIN_REQUIRED_FREE_DISK_BYTES: u64 = 500 * 1024 * 1024;
@@ -214,6 +222,120 @@ pub fn resolve_unique_filepath(dir: &Path, sanitized_name: &str) -> CoreResult<P
     Err(CoreError::Conflict(format!(
         "exhausted unique filename suffixes for '{sanitized_name}'"
     )))
+}
+
+/// Descriptor for a local file queued for PC-to-iOS download.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutboundFileDescriptor {
+    pub original_name: String,
+    pub stored_path: String,
+    pub mime_type: String,
+    pub file_size_bytes: u64,
+    pub is_temp_source: bool,
+}
+
+/// Orchestrates PC-to-iOS pending download sessions and cancellation.
+#[derive(Clone)]
+pub struct OutboundTransferService {
+    transfers: Arc<dyn TransferRepository>,
+    settings: Arc<dyn SettingsRepository>,
+}
+
+impl OutboundTransferService {
+    /// Creates a new [`OutboundTransferService`].
+    #[must_use]
+    pub fn new(
+        transfers: Arc<dyn TransferRepository>,
+        settings: Arc<dyn SettingsRepository>,
+    ) -> Self {
+        Self {
+            transfers,
+            settings,
+        }
+    }
+
+    /// Enqueues local files for iOS download with the configured TTL (default 30m).
+    pub async fn enqueue_files(
+        &self,
+        device_id: Option<Uuid>,
+        files: Vec<OutboundFileDescriptor>,
+        now: DateTime<Utc>,
+    ) -> CoreResult<(TransferSession, Vec<MediaFile>)> {
+        if files.is_empty() {
+            return Err(CoreError::InvalidInput(
+                "cannot enqueue empty outbound file list".to_string(),
+            ));
+        }
+
+        let ttl_minutes = self.read_pending_ttl_minutes().await?;
+        let expires_at = Some(now + Duration::minutes(ttl_minutes));
+
+        let session_id = Uuid::new_v4();
+        let total_files = u32::try_from(files.len()).unwrap_or(u32::MAX);
+        let total_bytes = files
+            .iter()
+            .fold(0_u64, |acc, f| acc.saturating_add(f.file_size_bytes));
+
+        let session = TransferSession {
+            session_id,
+            device_id,
+            direction: TransferDirection::PcToPhone,
+            total_files,
+            total_bytes,
+            status: TransferSessionStatus::PendingDownload,
+            created_at: now,
+            completed_at: None,
+        };
+        self.transfers.create_session(&session).await?;
+
+        let mut created_files = Vec::with_capacity(files.len());
+        for desc in files {
+            let media = MediaFile {
+                file_id: Uuid::new_v4(),
+                session_id,
+                original_name: desc.original_name,
+                stored_path: desc.stored_path,
+                mime_type: desc.mime_type,
+                file_size_bytes: desc.file_size_bytes,
+                sha256_hash: None,
+                status: MediaFileStatus::ReadyForDownload,
+                copied_to_clipboard: false,
+                is_temp_source: desc.is_temp_source,
+                expires_at,
+                created_at: now,
+            };
+            self.transfers.add_media_file(&media).await?;
+            created_files.push(media);
+        }
+
+        Ok((session, created_files))
+    }
+
+    /// Cancels an active transfer session and returns temp source paths to clean up.
+    pub async fn cancel_session(
+        &self,
+        session_id: Uuid,
+        now: DateTime<Utc>,
+    ) -> CoreResult<Vec<String>> {
+        self.transfers.cancel_session(session_id, now).await
+    }
+
+    async fn read_pending_ttl_minutes(&self) -> CoreResult<i64> {
+        let Some(setting) = self
+            .settings
+            .get_setting("pending_download_ttl_minutes")
+            .await?
+        else {
+            return Ok(DEFAULT_PENDING_DOWNLOAD_TTL_MINUTES);
+        };
+        Ok(setting
+            .setting_value
+            .trim()
+            .parse::<i64>()
+            .ok()
+            .filter(|&m| m > 0)
+            .unwrap_or(DEFAULT_PENDING_DOWNLOAD_TTL_MINUTES))
+    }
 }
 
 #[cfg(test)]
