@@ -1,0 +1,27 @@
+[package]
+name = "airbridge-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+airbridge-ble-win = { path = "../../../crates/airbridge-ble-win" }
+airbridge-core.workspace = true
+airbridge-lan = { path = "../../../crates/airbridge-lan" }
+airbridge-os-win = { path = "../../../crates/airbridge-os-win" }
+arboard.workspace = true
+chrono.workspace = true
+image.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-autostart = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-shell = "2"
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true

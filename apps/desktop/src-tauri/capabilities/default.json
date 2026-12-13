@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Minimal permissions for AirBridge Desktop",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "autostart:default",
+    "global-shortcut:default",
+    "dialog:default",
+    "shell:default"
+  ]
+}

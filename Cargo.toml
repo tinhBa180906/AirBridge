@@ -5,6 +5,7 @@ members = [
     "crates/airbridge-lan",
     "crates/airbridge-ble-win",
     "crates/airbridge-os-win",
+    "apps/desktop/src-tauri",
 ]
 
 [workspace.package]

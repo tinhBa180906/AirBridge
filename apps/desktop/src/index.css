@@ -1,0 +1,5 @@
+@import "tailwindcss";
+
+:root {
+  font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+}
