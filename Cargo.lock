@@ -35,6 +35,7 @@ name = "airbridge-ble-win"
 version = "0.1.0"
 dependencies = [
  "airbridge-core",
+ "async-trait",
  "chrono",
  "tokio",
  "tracing",

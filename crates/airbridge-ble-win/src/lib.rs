@@ -1,5 +1,8 @@
 //! Windows WinRT Bluetooth Low Energy ANCS GATT client adapter (`windows-rs`).
-//!
-//! Implemented starting in WBS 3.1 (BLE ANCS Technical Spike).
 
+pub mod gatt_client;
 pub mod protocol;
+pub mod reconnect;
+
+pub use gatt_client::WindowsBleAncsProvider;
+pub use reconnect::ReconnectBackoff;

@@ -25,6 +25,17 @@ pub const ANCS_DATA_SOURCE_GUID_U128: u128 = 0x22EA_C6E9_24D6_4BB5_BE44_B36A_CE7
 /// CommandID for `GetNotificationAttributes`.
 pub const CMD_GET_NOTIFICATION_ATTRIBUTES: u8 = 0;
 
+/// CommandID for `PerformNotificationAction`.
+pub const CMD_PERFORM_NOTIFICATION_ACTION: u8 = 2;
+
+/// ANCS `ActionID` values for `PerformNotificationAction`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ActionId {
+    Positive = 0,
+    Negative = 1,
+}
+
 /// AttributeIDs requested from ANCS Control Point.
 pub const ATTR_APP_IDENTIFIER: u8 = 0;
 pub const ATTR_TITLE: u8 = 1;
@@ -181,6 +192,16 @@ pub fn build_get_notification_attributes_command(
     cmd.extend_from_slice(&max_message_len.to_le_bytes());
 
     cmd.push(ATTR_DATE);
+    cmd
+}
+
+/// Builds a 6-byte `PerformNotificationAction` Control Point request.
+#[must_use]
+pub fn build_perform_notification_action_command(uid: u32, action: ActionId) -> Vec<u8> {
+    let mut cmd = Vec::with_capacity(6);
+    cmd.push(CMD_PERFORM_NOTIFICATION_ACTION);
+    cmd.extend_from_slice(&uid.to_le_bytes());
+    cmd.push(action as u8);
     cmd
 }
 
@@ -465,5 +486,17 @@ mod tests {
         // Buffer was reset and can accept valid frames afterward.
         let valid_err = assembler.push_chunk(&[0xFF, 0, 0, 0, 0]);
         assert!(matches!(valid_err, Err(CoreError::Transport(_))));
+    }
+
+    #[test]
+    fn build_perform_notification_action_matches_ancs_spec_bytes() {
+        assert_eq!(
+            build_perform_notification_action_command(0x1122_3344, ActionId::Positive),
+            vec![0x02, 0x44, 0x33, 0x22, 0x11, 0x00]
+        );
+        assert_eq!(
+            build_perform_notification_action_command(0x1122_3344, ActionId::Negative),
+            vec![0x02, 0x44, 0x33, 0x22, 0x11, 0x01]
+        );
     }
 }

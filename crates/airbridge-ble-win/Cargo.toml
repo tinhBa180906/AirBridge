@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 airbridge-core.workspace = true
+async-trait.workspace = true
 chrono.workspace = true
 tokio.workspace = true
 tracing.workspace = true
