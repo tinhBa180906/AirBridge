@@ -1,4 +1,12 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { Sidebar, type DashboardTab } from "./components/Sidebar";
+import { StatusHeader } from "./components/StatusHeader";
+import { ToastBanner, type BannerMessage } from "./components/ToastBanner";
+import { TransferView } from "./components/TransferView";
+import { HistoryView } from "./components/HistoryView";
+import { NotificationsView } from "./components/NotificationsView";
+import { DevicesView } from "./components/DevicesView";
+import { SettingsView } from "./components/SettingsView";
 import {
   tauriApi,
   type BleConnectionStatus,
@@ -6,11 +14,21 @@ import {
 } from "./services/tauriApi";
 
 export function App() {
+  const [activeTab, setActiveTab] = useState<DashboardTab>("transfer");
   const [bleStatus, setBleStatus] = useState<BleConnectionStatus>({
     state: "DISCONNECTED"
   });
-  const [diag, setDiag] = useState<NetworkDiagnostics | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [diagnostics, setDiagnostics] = useState<NetworkDiagnostics | null>(null);
+  const [dndEnabled, setDndEnabled] = useState(false);
+  const [reconnectingBle, setReconnectingBle] = useState(false);
+  const [banner, setBanner] = useState<BannerMessage | null>(null);
+
+  const notify = useCallback(
+    (kind: "success" | "error" | "info", text: string) => {
+      setBanner({ id: Date.now(), kind, text });
+    },
+    []
+  );
 
   useEffect(() => {
     let unlistenBle: (() => void) | undefined;
@@ -18,12 +36,20 @@ export function App() {
     void tauriApi
       .getBleStatus()
       .then(setBleStatus)
-      .catch((e: unknown) => setError(String(e)));
+      .catch(() => {});
 
     void tauriApi
       .runNetworkDiagnostics()
-      .then(setDiag)
-      .catch((e: unknown) => setError(String(e)));
+      .then(setDiagnostics)
+      .catch(() => {});
+
+    void tauriApi
+      .getAllSettings()
+      .then((settings) => {
+        const dnd = settings.find((s) => s.setting_key === "dnd_enabled");
+        setDndEnabled(dnd?.setting_value.toLowerCase() === "true");
+      })
+      .catch(() => {});
 
     void tauriApi
       .onBleStatusChanged((status) => setBleStatus(status))
@@ -36,34 +62,47 @@ export function App() {
     };
   }, []);
 
+  const handleReconnectBle = async () => {
+    setReconnectingBle(true);
+    try {
+      await tauriApi.triggerBleReconnect();
+      notify("info", "Đang kết nối lại BLE ANCS với iPhone...");
+    } catch (err) {
+      notify("error", `Kết nối lại BLE thất bại: ${String(err)}`);
+    } finally {
+      setReconnectingBle(false);
+    }
+  };
+
   return (
-    <main className="min-h-screen p-6 max-w-2xl mx-auto">
-      <h1 className="text-2xl font-bold tracking-tight mb-4">
-        AirBridge Desktop
-      </h1>
-      {error && (
-        <div className="mb-4 rounded-lg border border-red-700 bg-red-950/60 p-3 text-sm text-red-200">
-          {error}
-        </div>
-      )}
-      <section className="rounded-xl border border-slate-800 bg-slate-900 p-4 space-y-2 text-sm">
-        <div>
-          <span className="text-slate-400">BLE Status: </span>
-          <span className="font-mono font-semibold">{bleStatus.state}</span>
-        </div>
-        {diag && (
-          <>
-            <div>
-              <span className="text-slate-400">LAN Server: </span>
-              <span className="font-mono">{diag.server_url}</span>
-            </div>
-            <div>
-              <span className="text-slate-400">mDNS Active: </span>
-              <span>{diag.mdns_active ? "Yes" : "No"}</span>
-            </div>
-          </>
-        )}
-      </section>
-    </main>
+    <div className="flex h-screen w-screen overflow-hidden bg-slate-950 text-slate-100">
+      <Sidebar activeTab={activeTab} onSelectTab={setActiveTab} />
+
+      <div className="flex flex-1 flex-col min-w-0">
+        <StatusHeader
+          bleStatus={bleStatus}
+          diagnostics={diagnostics}
+          dndEnabled={dndEnabled}
+          reconnectingBle={reconnectingBle}
+          onReconnectBle={() => void handleReconnectBle()}
+        />
+
+        <main className="flex-1 overflow-y-auto p-6">
+          <ToastBanner banner={banner} onDismiss={() => setBanner(null)} />
+
+          {activeTab === "transfer" && <TransferView onNotify={notify} />}
+          {activeTab === "history" && <HistoryView onNotify={notify} />}
+          {activeTab === "notifications" && (
+            <NotificationsView
+              dndEnabled={dndEnabled}
+              onDndChanged={setDndEnabled}
+              onNotify={notify}
+            />
+          )}
+          {activeTab === "devices" && <DevicesView onNotify={notify} />}
+          {activeTab === "settings" && <SettingsView onNotify={notify} />}
+        </main>
+      </div>
+    </div>
   );
 }
