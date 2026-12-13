@@ -1,0 +1,75 @@
+# ==============================================================================
+# AirBridge Root .gitignore
+# Rust + Tauri v2 + npm + SQLite Workspace
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# Rust / Cargo
+# Note: Cargo.lock MUST remain tracked (end-user application workspace).
+# ------------------------------------------------------------------------------
+/target/
+**/target/
+**/*.rs.bk
+*.pdb
+
+# ------------------------------------------------------------------------------
+# Node / npm / Vite / Frontend
+# Note: package-lock.json MUST remain tracked per ADR-06.
+# ------------------------------------------------------------------------------
+node_modules/
+dist/
+apps/desktop/dist/
+apps/ios-portal/dist/
+.vite/
+*.tsbuildinfo
+npm-debug.log*
+
+# ------------------------------------------------------------------------------
+# Tauri Build Outputs
+# ------------------------------------------------------------------------------
+apps/desktop/src-tauri/gen/schemas/
+*.msi
+*.nsis.zip
+*.sig
+
+# ------------------------------------------------------------------------------
+# SQLite & Runtime Data / Logs
+# ------------------------------------------------------------------------------
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.part
+*.log
+logs/
+
+# ------------------------------------------------------------------------------
+# Secrets, Environment & Certificates
+# ------------------------------------------------------------------------------
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.pfx
+
+# ------------------------------------------------------------------------------
+# OS & IDE Artifacts
+# ------------------------------------------------------------------------------
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+
+# ------------------------------------------------------------------------------
+# Workspace Agent Skills Preservation
+# Ensure Antigravity workspace skills remain version-controlled.
+# ------------------------------------------------------------------------------
+!.agents/
+!.agents/skills/
+!.agents/skills/**
