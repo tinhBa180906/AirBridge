@@ -443,6 +443,19 @@ pub async fn run_network_diagnostics(
     })
 }
 
+#[tauri::command]
+pub async fn copy_text_to_clipboard(
+    state: State<'_, Arc<AppRuntimeState>>,
+    text: String,
+) -> Result<(), String> {
+    // Never log `text` because it may contain an OTP or Bearer token.
+    state
+        .clipboard
+        .copy_text(&text)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

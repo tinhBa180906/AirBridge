@@ -4,6 +4,7 @@ import {
   Send,
   Settings,
   Smartphone,
+  Wrench,
   type LucideIcon
 } from "lucide-react";
 
@@ -12,7 +13,8 @@ export type DashboardTab =
   | "history"
   | "notifications"
   | "devices"
-  | "settings";
+  | "settings"
+  | "setup";
 
 interface NavItem {
   id: DashboardTab;
@@ -25,6 +27,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: "history", label: "Lịch sử", icon: History },
   { id: "notifications", label: "Thông báo & Bộ lọc", icon: Bell },
   { id: "devices", label: "Thiết bị & QR", icon: Smartphone },
+  { id: "setup", label: "Hướng dẫn & Chẩn đoán", icon: Wrench },
   { id: "settings", label: "Cài đặt", icon: Settings }
 ];
 

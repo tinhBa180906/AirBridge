@@ -222,8 +222,12 @@ export function NotificationsView({
                         type="button"
                         onClick={() => {
                           if (log.extracted_otp) {
-                            void navigator.clipboard.writeText(log.extracted_otp);
-                            onNotify("success", `Đã copy OTP ${log.extracted_otp}`);
+                            const otp = log.extracted_otp;
+                            void tauriApi
+                              .copyTextToClipboard(otp)
+                              .then(() =>
+                                onNotify("success", `Đã copy OTP ${otp}`)
+                              );
                           }
                         }}
                         className="inline-flex items-center gap-1 rounded bg-emerald-950 px-2 py-0.5 font-mono font-semibold text-emerald-300 border border-emerald-700/60"

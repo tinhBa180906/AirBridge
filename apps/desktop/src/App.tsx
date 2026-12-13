@@ -7,6 +7,7 @@ import { HistoryView } from "./components/HistoryView";
 import { NotificationsView } from "./components/NotificationsView";
 import { DevicesView } from "./components/DevicesView";
 import { SettingsView } from "./components/SettingsView";
+import { SetupDiagnosticsView } from "./components/SetupDiagnosticsView";
 import {
   tauriApi,
   type BleConnectionStatus,
@@ -100,6 +101,12 @@ export function App() {
             />
           )}
           {activeTab === "devices" && <DevicesView onNotify={notify} />}
+          {activeTab === "setup" && (
+            <SetupDiagnosticsView
+              onNavigateDevices={() => setActiveTab("devices")}
+              onNotify={notify}
+            />
+          )}
           {activeTab === "settings" && <SettingsView onNotify={notify} />}
         </main>
       </div>

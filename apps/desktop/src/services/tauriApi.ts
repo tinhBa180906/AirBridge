@@ -198,6 +198,13 @@ export const tauriApi = {
     invoke("update_setting", { key, value }),
   runNetworkDiagnostics: (): Promise<NetworkDiagnostics> =>
     invoke("run_network_diagnostics"),
+  copyTextToClipboard: async (text: string): Promise<void> => {
+    try {
+      await invoke("copy_text_to_clipboard", { text });
+    } catch {
+      await navigator.clipboard.writeText(text);
+    }
+  },
 
   // Events
   onTransferProgress: (
