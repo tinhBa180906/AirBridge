@@ -33,6 +33,14 @@ pub trait TransferRepository: Send + Sync {
         status: TransferSessionStatus,
         completed_at: Option<DateTime<Utc>>,
     ) -> CoreResult<()>;
+    async fn finalize_session(
+        &self,
+        session_id: Uuid,
+        total_files: u32,
+        total_bytes: u64,
+        status: TransferSessionStatus,
+        completed_at: Option<DateTime<Utc>>,
+    ) -> CoreResult<()>;
     async fn list_sessions(&self, limit: u32, offset: u32) -> CoreResult<Vec<TransferSession>>;
     async fn add_media_file(&self, file: &MediaFile) -> CoreResult<()>;
     async fn update_media_file_status(

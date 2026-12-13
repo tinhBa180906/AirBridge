@@ -21,14 +21,17 @@ uuid = { version = "1.11", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
 async-trait = "0.1"
 tracing = "0.1"
-tokio = { version = "1.43", features = ["rt-multi-thread", "macros", "sync", "time", "signal", "net"] }
+tokio = { version = "1.43", features = ["rt-multi-thread", "macros", "sync", "time", "signal", "net", "fs", "io-util"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 tempfile = "3.14"
 rand = "0.8"
 sha2 = "0.10"
 base64 = "0.22"
 subtle = "2.6"
-axum = "0.8"
+axum = { version = "0.8", features = ["multipart"] }
+futures-util = "0.3"
+arboard = "3.4"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["trace"] }
 mdns-sd = "0.13"

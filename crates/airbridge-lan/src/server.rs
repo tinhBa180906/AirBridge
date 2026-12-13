@@ -2,8 +2,10 @@
 
 use std::io::ErrorKind;
 use std::net::{IpAddr, SocketAddr};
+use std::path::PathBuf;
 use std::sync::Arc;
 
+use axum::extract::DefaultBodyLimit;
 use axum::routing::{get, post};
 use axum::Router;
 use tokio::net::TcpListener;
@@ -12,11 +14,12 @@ use tokio::task::JoinHandle;
 use tower_http::trace::TraceLayer;
 
 use airbridge_core::domain::error::{CoreError, CoreResult};
+use airbridge_core::ports::{ClipboardPort, DiskSpacePort, SettingsRepository, TransferRepository};
 use airbridge_core::services::PairingService;
 
 use crate::auth::PairRateLimiter;
 use crate::mdns::MdnsAdvertiser;
-use crate::routes::{health::health_handler, pair::pair_handler};
+use crate::routes::{health::health_handler, pair::pair_handler, upload::upload_handler};
 
 /// Default preferred TCP port for the AirBridge LAN server.
 pub const DEFAULT_LAN_PORT: u16 = 47832;
@@ -27,6 +30,11 @@ pub struct LanAppState {
     pub pairing: Arc<PairingService>,
     pub rate_limiter: Arc<PairRateLimiter>,
     pub server_name: String,
+    pub transfer_repo: Arc<dyn TransferRepository>,
+    pub settings_repo: Arc<dyn SettingsRepository>,
+    pub clipboard: Arc<dyn ClipboardPort>,
+    pub disk_space: Arc<dyn DiskSpacePort>,
+    pub default_save_dir: PathBuf,
 }
 
 /// Builds the Axum [`Router`] for AirBridge LAN endpoints.
@@ -34,6 +42,10 @@ pub fn build_router(state: LanAppState) -> Router {
     Router::new()
         .route("/api/v1/health", get(health_handler))
         .route("/api/v1/pair", post(pair_handler))
+        .route(
+            "/api/v1/transfer/upload",
+            post(upload_handler).layer(DefaultBodyLimit::disable()),
+        )
         .layer(TraceLayer::new_for_http())
         .with_state(state)
 }

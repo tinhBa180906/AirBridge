@@ -35,3 +35,9 @@ pub trait FullscreenDetectorPort: Send + Sync {
     /// Returns `true` when the foreground window is running in fullscreen mode.
     fn is_fullscreen_active(&self) -> CoreResult<bool>;
 }
+
+/// Queries available free disk space on the volume containing a target path.
+pub trait DiskSpacePort: Send + Sync {
+    /// Returns available free bytes for `path` (or its nearest existing ancestor).
+    fn available_bytes(&self, path: &Path) -> CoreResult<u64>;
+}

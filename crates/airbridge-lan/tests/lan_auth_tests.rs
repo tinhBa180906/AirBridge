@@ -1,4 +1,5 @@
 use std::net::{IpAddr, Ipv4Addr};
+use std::path::Path;
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -7,16 +8,38 @@ use axum::routing::get;
 use axum::Json;
 use chrono::Utc;
 use serde_json::{json, Value};
+use tempfile::tempdir;
 use tokio::net::TcpListener;
 use tower::ServiceExt;
 
-use airbridge_core::ports::DeviceRepository;
-use airbridge_core::repository::{SqliteDatabase, SqliteDeviceRepository};
-use airbridge_core::services::{hash_token, PairingService};
+use airbridge_core::domain::error::CoreResult;
+use airbridge_core::ports::{ClipboardPort, DeviceRepository, DiskSpacePort};
+use airbridge_core::repository::{
+    SqliteDatabase, SqliteDeviceRepository, SqliteSettingsRepository, SqliteTransferRepository,
+};
+use airbridge_core::services::{hash_token, PairingService, MIN_REQUIRED_FREE_DISK_BYTES};
 use airbridge_lan::{
     build_router, select_best_ipv4_from_interfaces, AuthenticatedDevice, LanAppState, LanServer,
     PairRateLimiter,
 };
+
+struct NoopClipboard;
+#[async_trait::async_trait]
+impl ClipboardPort for NoopClipboard {
+    async fn copy_text(&self, _text: &str) -> CoreResult<()> {
+        Ok(())
+    }
+    async fn copy_image_from_path(&self, _path: &Path) -> CoreResult<bool> {
+        Ok(false)
+    }
+}
+
+struct OkDiskSpace;
+impl DiskSpacePort for OkDiskSpace {
+    fn available_bytes(&self, _path: &Path) -> CoreResult<u64> {
+        Ok(MIN_REQUIRED_FREE_DISK_BYTES * 2)
+    }
+}
 
 fn setup_test_state() -> (
     LanAppState,
@@ -24,12 +47,20 @@ fn setup_test_state() -> (
     Arc<PairingService>,
 ) {
     let db = SqliteDatabase::open_in_memory().unwrap();
-    let dev_repo = Arc::new(SqliteDeviceRepository::new(db));
+    let dev_repo = Arc::new(SqliteDeviceRepository::new(db.clone()));
+    let tx_repo = Arc::new(SqliteTransferRepository::new(db.clone()));
+    let settings_repo = Arc::new(SqliteSettingsRepository::new(db));
     let pairing = Arc::new(PairingService::new(dev_repo.clone()));
+    let dir = tempdir().unwrap();
     let state = LanAppState {
         pairing: pairing.clone(),
         rate_limiter: Arc::new(PairRateLimiter::new()),
         server_name: "AirBridge-Test-PC".to_string(),
+        transfer_repo: tx_repo,
+        settings_repo,
+        clipboard: Arc::new(NoopClipboard),
+        disk_space: Arc::new(OkDiskSpace),
+        default_save_dir: dir.keep(),
     };
     (state, dev_repo, pairing)
 }

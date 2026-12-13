@@ -157,6 +157,34 @@ impl TransferRepository for SqliteTransferRepository {
             .await
     }
 
+    async fn finalize_session(
+        &self,
+        session_id: Uuid,
+        total_files: u32,
+        total_bytes: u64,
+        status: TransferSessionStatus,
+        completed_at: Option<DateTime<Utc>>,
+    ) -> CoreResult<()> {
+        self.db
+            .run_blocking(move |conn| {
+                conn.execute(
+                    "UPDATE transfer_sessions
+                     SET total_files = ?1, total_bytes = ?2, status = ?3, completed_at = ?4
+                     WHERE session_id = ?5",
+                    params![
+                        i64::from(total_files),
+                        i64::try_from(total_bytes).unwrap_or(i64::MAX),
+                        status.as_db_str(),
+                        completed_at.map(|dt| dt.to_rfc3339()),
+                        session_id.to_string(),
+                    ],
+                )
+                .map_err(map_sqlite_err)?;
+                Ok(())
+            })
+            .await
+    }
+
     async fn list_sessions(&self, limit: u32, offset: u32) -> CoreResult<Vec<TransferSession>> {
         self.db
             .run_blocking(move |conn| {
