@@ -3,6 +3,8 @@
 
 pub mod domain;
 pub mod ports;
+pub mod repository;
+pub mod services;
 
 #[cfg(test)]
 mod tests {

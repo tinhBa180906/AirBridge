@@ -44,6 +44,8 @@ pub trait TransferRepository: Send + Sync {
     async fn list_files_for_session(&self, session_id: Uuid) -> CoreResult<Vec<MediaFile>>;
     async fn list_pending_downloads(&self, now: DateTime<Utc>) -> CoreResult<Vec<MediaFile>>;
     async fn mark_expired_before(&self, cutoff: DateTime<Utc>) -> CoreResult<u64>;
+    async fn expire_overdue_pending_files(&self, now: DateTime<Utc>) -> CoreResult<Vec<MediaFile>>;
+    async fn prune_terminal_sessions(&self, keep_limit: u32) -> CoreResult<u64>;
 }
 
 /// Persistence contract for per-app notification rules and notification history logs.
@@ -59,6 +61,7 @@ pub trait NotificationRepository: Send + Sync {
     async fn insert_log(&self, log: &NotificationLog) -> CoreResult<i64>;
     async fn mark_dismissed(&self, device_id: Uuid, ancs_uid: u32) -> CoreResult<()>;
     async fn list_recent_logs(&self, limit: u32) -> CoreResult<Vec<NotificationLog>>;
+    async fn delete_logs_before(&self, cutoff: DateTime<Utc>) -> CoreResult<u64>;
 }
 
 /// Persistence contract for key-value application settings.
