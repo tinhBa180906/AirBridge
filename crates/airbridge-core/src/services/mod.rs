@@ -1,9 +1,17 @@
 //! Core application services.
 
+pub mod filter_engine;
+pub mod notification_pipeline;
+pub mod otp_parser;
 pub mod pairing;
 pub mod retention;
 pub mod transfer;
 
+pub use filter_engine::{
+    derive_friendly_app_name, evaluate_notification_filter, FilterDecision, GlobalFilterMode,
+};
+pub use notification_pipeline::{NotificationPipelineService, PipelineOutcome};
+pub use otp_parser::extract_otp;
 pub use pairing::{
     constant_time_eq_str, generate_auth_token, generate_pairing_pin, hash_token,
     PairedDeviceCredentials, PairingService, PairingSessionInfo, MAX_DEVICE_NAME_LEN,

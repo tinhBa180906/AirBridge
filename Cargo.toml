@@ -34,6 +34,7 @@ arboard = "3.4"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 tokio-util = { version = "0.7", features = ["io"] }
 rust-embed = "8"
+regex = "1"
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["trace"] }
 mdns-sd = "0.13"
