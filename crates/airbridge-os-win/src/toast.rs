@@ -10,8 +10,8 @@ use airbridge_core::domain::error::CoreResult;
 use airbridge_core::domain::events::DesktopToastPayload;
 use airbridge_core::ports::{ClipboardPort, NotifierPort};
 
-/// Fallback AUMID for unpackaged Windows development runs.
-pub const DEFAULT_WINDOWS_AUMID: &str = "Microsoft.Windows.Explorer";
+/// Default Application User Model ID (AUMID) registered via Start Menu `.lnk`.
+pub const DEFAULT_WINDOWS_AUMID: &str = "com.airbridge.desktop";
 
 /// Toast notification group identifier in Windows Action Center.
 pub const TOAST_GROUP: &str = "airbridge_ios";
@@ -121,6 +121,17 @@ impl WindowsToastNotifier {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| DEFAULT_WINDOWS_AUMID.to_string());
+
+        #[cfg(windows)]
+        {
+            static SHORTCUT_INIT: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+            SHORTCUT_INIT.get_or_init(|| {
+                if let Err(err) = ensure_windows_toast_aumid_shortcut(&resolved) {
+                    tracing::warn!(error = %err, "failed to register Start Menu AUMID shortcut");
+                }
+            });
+        }
+
         let (actions_tx, _) = broadcast::channel(64);
         Self {
             aumid: resolved,
@@ -134,6 +145,118 @@ impl WindowsToastNotifier {
     pub fn subscribe_actions(&self) -> broadcast::Receiver<ToastUserAction> {
         self.actions_tx.subscribe()
     }
+}
+
+/// Ensures `%APPDATA%\Microsoft\Windows\Start Menu\Programs\AirBridge.lnk` exists
+/// with `System.AppUserModel.ID = aumid` so Windows 10/11 renders native Toast banners.
+#[cfg(windows)]
+pub fn ensure_windows_toast_aumid_shortcut(aumid: &str) -> CoreResult<()> {
+    let appdata = std::env::var("APPDATA").map_err(|e| {
+        airbridge_core::domain::error::CoreError::OsIntegration(format!(
+            "APPDATA env var missing: {e}"
+        ))
+    })?;
+    let lnk_path = std::path::PathBuf::from(appdata)
+        .join("Microsoft")
+        .join("Windows")
+        .join("Start Menu")
+        .join("Programs")
+        .join("AirBridge.lnk");
+    let exe_path = std::env::current_exe().map_err(|e| {
+        airbridge_core::domain::error::CoreError::OsIntegration(format!("current_exe failed: {e}"))
+    })?;
+    create_or_update_aumid_shortcut_at(&lnk_path, &exe_path, aumid)
+}
+
+#[cfg(not(windows))]
+pub fn ensure_windows_toast_aumid_shortcut(_aumid: &str) -> CoreResult<()> {
+    Ok(())
+}
+
+/// Creates or updates a Windows `.lnk` shortcut at `lnk_path` stamped with `aumid`.
+#[cfg(windows)]
+pub fn create_or_update_aumid_shortcut_at(
+    lnk_path: &std::path::Path,
+    exe_path: &std::path::Path,
+    aumid: &str,
+) -> CoreResult<()> {
+    use windows::core::{Interface, GUID, HSTRING, PCWSTR, PROPVARIANT};
+    use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER,
+        COINIT_APARTMENTTHREADED,
+    };
+    use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, PROPERTYKEY};
+    use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+
+    use airbridge_core::domain::error::CoreError;
+
+    if let Some(parent) = lnk_path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| {
+            CoreError::OsIntegration(format!("create Start Menu directory failed: {e}"))
+        })?;
+    }
+
+    struct ComGuard(bool);
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                // SAFETY: Paired with successful CoInitializeEx on this thread.
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+
+    // SAFETY: Standard COM initialization for IShellLinkW.
+    let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    let _com_guard = if hr.is_ok() {
+        ComGuard(true)
+    } else if hr == RPC_E_CHANGED_MODE {
+        ComGuard(false)
+    } else {
+        return Err(CoreError::OsIntegration(format!(
+            "CoInitializeEx failed: {hr:?}"
+        )));
+    };
+
+    // SAFETY: Valid COM interfaces and null-terminated HSTRINGs.
+    unsafe {
+        let shell_link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)
+            .map_err(|e| CoreError::OsIntegration(format!("CoCreateInstance(ShellLink): {e}")))?;
+
+        let exe_h = HSTRING::from(exe_path.as_os_str());
+        shell_link
+            .SetPath(PCWSTR(exe_h.as_ptr()))
+            .map_err(|e| CoreError::OsIntegration(format!("IShellLinkW::SetPath: {e}")))?;
+        let _ = shell_link.SetIconLocation(PCWSTR(exe_h.as_ptr()), 0);
+
+        let prop_store: IPropertyStore = shell_link
+            .cast()
+            .map_err(|e| CoreError::OsIntegration(format!("cast IPropertyStore: {e}")))?;
+
+        // System.AppUserModel.ID = {9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}, pid 5
+        let pkey = PROPERTYKEY {
+            fmtid: GUID::from_u128(0x9F4C_2855_9F79_4B39_A8D0_E1D4_2DE1_D5F3),
+            pid: 5,
+        };
+        let prop_val = PROPVARIANT::from(aumid);
+        prop_store
+            .SetValue(&pkey, &prop_val)
+            .map_err(|e| CoreError::OsIntegration(format!("IPropertyStore::SetValue: {e}")))?;
+        prop_store
+            .Commit()
+            .map_err(|e| CoreError::OsIntegration(format!("IPropertyStore::Commit: {e}")))?;
+
+        let persist_file: IPersistFile = shell_link
+            .cast()
+            .map_err(|e| CoreError::OsIntegration(format!("cast IPersistFile: {e}")))?;
+        let lnk_h = HSTRING::from(lnk_path.as_os_str());
+        persist_file
+            .Save(PCWSTR(lnk_h.as_ptr()), true)
+            .map_err(|e| CoreError::OsIntegration(format!("IPersistFile::Save: {e}")))?;
+    }
+
+    Ok(())
 }
 
 #[async_trait]
@@ -321,5 +444,16 @@ mod tests {
             Some(ToastUserAction::Dismiss { ancs_uid: 42 })
         );
         assert_eq!(parse_toast_arguments("action=open&uid=42"), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn creates_start_menu_aumid_shortcut_in_temp_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let lnk = dir.path().join("Programs").join("AirBridge.lnk");
+        let exe = std::env::current_exe().unwrap();
+        create_or_update_aumid_shortcut_at(&lnk, &exe, DEFAULT_WINDOWS_AUMID).unwrap();
+        assert!(lnk.exists());
+        assert!(std::fs::metadata(&lnk).unwrap().len() > 0);
     }
 }

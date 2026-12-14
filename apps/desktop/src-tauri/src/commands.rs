@@ -13,9 +13,9 @@ use airbridge_core::domain::entities::{
     AppSetting, Device, FilterAction, MediaFile, NotificationLog, NotificationRule,
     SettingDataType, TransferSession,
 };
-use airbridge_core::domain::events::BleConnectionStatus;
+use airbridge_core::domain::events::{BleConnectionStatus, DesktopToastPayload};
 use airbridge_core::ports::{
-    ClipboardPort, DeviceRepository, NotificationProvider, NotificationRepository,
+    ClipboardPort, DeviceRepository, NotificationProvider, NotificationRepository, NotifierPort,
     SettingsRepository, TransferRepository,
 };
 use airbridge_core::services::{detect_image_mime, OutboundFileDescriptor, PairingSessionInfo};
@@ -452,6 +452,28 @@ pub async fn copy_text_to_clipboard(
     state
         .clipboard
         .copy_text(&text)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn send_test_system_notification(
+    state: State<'_, Arc<AppRuntimeState>>,
+) -> Result<(), String> {
+    let payload = DesktopToastPayload {
+        log_id: None,
+        ancs_uid: 999_999,
+        app_display_name: "AirBridge".to_string(),
+        title: "Kiểm tra thông báo hệ thống".to_string(),
+        message_preview: "Thông báo từ iPhone sẽ hiển thị tại đây.".to_string(),
+        extracted_otp: Some("482910".to_string()),
+        can_dismiss: false,
+        sound_enabled: true,
+    };
+
+    state
+        .toast_notifier
+        .show_notification(payload)
         .await
         .map_err(|e| e.to_string())
 }

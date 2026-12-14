@@ -178,29 +178,51 @@ impl AppRuntimeState {
                                 ..
                             } => device_ble_address.clone(),
                         };
-                        if let Ok(Some(dev)) = resolve_ios_device(&st1, &ble_addr).await {
-                            if let Ok(outcome) = st1.pipeline.handle_incoming_event(dev.device_id, ev).await {
-                                match outcome {
-                                    PipelineOutcome::Shown { log_id, extracted_otp } => {
-                                        let _ = app1.emit(
-                                            "event://notification-received",
-                                            serde_json::json!({
-                                                "log_id": log_id,
-                                                "extracted_otp": extracted_otp,
-                                            }),
+                        match resolve_ios_device(&st1, &ble_addr).await {
+                            Ok(Some(dev)) => {
+                                match st1.pipeline.handle_incoming_event(dev.device_id, ev).await {
+                                    Ok(outcome) => match outcome {
+                                        PipelineOutcome::Shown { log_id, extracted_otp } => {
+                                            let _ = app1.emit(
+                                                "event://notification-received",
+                                                serde_json::json!({
+                                                    "log_id": log_id,
+                                                    "extracted_otp": extracted_otp,
+                                                }),
+                                            );
+                                        }
+                                        PipelineOutcome::SuppressedDnd { log_id } => {
+                                            let _ = app1.emit(
+                                                "event://notification-received",
+                                                serde_json::json!({
+                                                    "log_id": log_id,
+                                                    "extracted_otp": Option::<String>::None,
+                                                }),
+                                            );
+                                        }
+                                        _ => {}
+                                    },
+                                    Err(err) => {
+                                        tracing::warn!(
+                                            device_id = %dev.device_id,
+                                            error = %err,
+                                            "failed to process incoming ANCS notification"
                                         );
                                     }
-                                    PipelineOutcome::SuppressedDnd { log_id } => {
-                                        let _ = app1.emit(
-                                            "event://notification-received",
-                                            serde_json::json!({
-                                                "log_id": log_id,
-                                                "extracted_otp": Option::<String>::None,
-                                            }),
-                                        );
-                                    }
-                                    _ => {}
                                 }
+                            }
+                            Ok(None) => {
+                                tracing::debug!(
+                                    ble_addr = %ble_addr,
+                                    "ignoring ANCS event: no active paired iOS device found"
+                                );
+                            }
+                            Err(err) => {
+                                tracing::warn!(
+                                    ble_addr = %ble_addr,
+                                    error = %err,
+                                    "failed to resolve iOS device for incoming ANCS event"
+                                );
                             }
                         }
                     }

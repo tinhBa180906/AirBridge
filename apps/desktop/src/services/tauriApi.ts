@@ -205,6 +205,8 @@ export const tauriApi = {
       await navigator.clipboard.writeText(text);
     }
   },
+  sendTestSystemNotification: (): Promise<void> =>
+    invoke("send_test_system_notification"),
 
   // Events
   onTransferProgress: (

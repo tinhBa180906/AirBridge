@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   BellOff,
+  BellRing,
   Check,
   EyeOff,
   KeyRound,
@@ -134,6 +135,15 @@ export function NotificationsView({
     }
   };
 
+  const handleSendTestToast = async () => {
+    try {
+      await tauriApi.sendTestSystemNotification();
+      onNotify("success", "Đã gửi thông báo thử nghiệm ra Windows Action Center.");
+    } catch (err) {
+      onNotify("error", `Gửi thông báo thử nghiệm thất bại: ${String(err)}`);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
@@ -191,6 +201,14 @@ export function NotificationsView({
               className="rounded-lg border border-amber-700/70 bg-amber-950/60 px-2.5 py-1.5 text-amber-200 hover:bg-amber-900/60"
             >
               Bật vô thời hạn
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSendTestToast()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-sky-700/70 bg-sky-950/60 px-2.5 py-1.5 font-medium text-sky-200 hover:bg-sky-900/60"
+            >
+              <BellRing className="h-3.5 w-3.5" />
+              Gửi thông báo thử nghiệm
             </button>
           </div>
         </div>

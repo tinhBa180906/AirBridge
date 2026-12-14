@@ -61,6 +61,7 @@ pub fn run() {
             commands::update_setting,
             commands::run_network_diagnostics,
             commands::copy_text_to_clipboard,
+            commands::send_test_system_notification,
         ])
         .build(tauri::generate_context!());
 
