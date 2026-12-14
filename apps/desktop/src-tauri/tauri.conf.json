@@ -17,12 +17,14 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["msi", "nsis"],
+    "publisher": "AirBridge",
+    "shortDescription": "Local-only iOS photo transfer and notification sync",
+    "longDescription": "AirBridge connects your iPhone and Windows PC over your private LAN and Bluetooth Low Energy (ANCS) with zero cloud dependency.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
-      "icons/icon.ico",
-      "icons/icon.png"
+      "icons/icon.ico"
     ]
   }
 }
