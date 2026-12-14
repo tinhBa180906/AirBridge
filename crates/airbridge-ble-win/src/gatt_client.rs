@@ -15,7 +15,7 @@ pub struct WindowsBleAncsProvider {
     preferred_device_filter: Option<String>,
     status_tx: watch::Sender<BleConnectionStatus>,
     events_tx: broadcast::Sender<IncomingNotificationEvent>,
-    stop_notify: Arc<Notify>,
+    stop_notify: StdMutex<Arc<Notify>>,
     supervisor_task: AsyncMutex<Option<JoinHandle<()>>>,
     #[cfg(windows)]
     active_control_point: Arc<
@@ -35,7 +35,7 @@ impl WindowsBleAncsProvider {
             preferred_device_filter: preferred_device_filter.map(|s| s.to_lowercase()),
             status_tx,
             events_tx,
-            stop_notify: Arc::new(Notify::new()),
+            stop_notify: StdMutex::new(Arc::new(Notify::new())),
             supervisor_task: AsyncMutex::new(None),
             active_control_point: Arc::new(StdMutex::new(None)),
         }
@@ -68,10 +68,15 @@ impl NotificationProvider for WindowsBleAncsProvider {
             }
         }
 
+        let stop_notify = Arc::new(Notify::new());
+        if let Ok(mut stop_guard) = self.stop_notify.lock() {
+            *stop_guard = Arc::clone(&stop_notify);
+        }
+        let _ = self.status_tx.send(BleConnectionStatus::Scanning);
+
         let filter = self.preferred_device_filter.clone();
         let status_tx = self.status_tx.clone();
         let events_tx = self.events_tx.clone();
-        let stop_notify = Arc::clone(&self.stop_notify);
         let cp_slot = Arc::clone(&self.active_control_point);
 
         let handle = tokio::spawn(async move {
@@ -91,7 +96,9 @@ impl NotificationProvider for WindowsBleAncsProvider {
     }
 
     async fn stop(&self) -> CoreResult<()> {
-        self.stop_notify.notify_waiters();
+        if let Ok(stop_guard) = self.stop_notify.lock() {
+            stop_guard.notify_waiters();
+        }
         let handle = self.supervisor_task.lock().await.take();
         if let Some(h) = handle {
             let _ = h.await;
@@ -135,6 +142,7 @@ impl NotificationProvider for WindowsBleAncsProvider {
 #[cfg(windows)]
 mod win_impl {
     use std::collections::VecDeque;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex as StdMutex};
     use std::time::{Duration, Instant};
 
@@ -193,13 +201,23 @@ mod win_impl {
             let (notif_tx, mut notif_rx) = mpsc::channel::<Vec<u8>>(128);
             let (data_tx, mut data_rx) = mpsc::channel::<Vec<u8>>(256);
             let disconnect_notify = Arc::new(Notify::new());
+            let disconnect_flag = Arc::new(AtomicBool::new(false));
 
             let filter_clone = filter.clone();
+            let status_tx_clone = status_tx.clone();
             let disc_clone = Arc::clone(&disconnect_notify);
+            let disc_flag_clone = Arc::clone(&disconnect_flag);
             let connect_res = tokio::select! {
                 _ = stop_notify.notified() => break,
                 res = tokio::task::spawn_blocking(move || {
-                    discover_and_connect(filter_clone.as_deref(), notif_tx, data_tx, disc_clone)
+                    discover_and_connect(
+                        filter_clone.as_deref(),
+                        &status_tx_clone,
+                        notif_tx,
+                        data_tx,
+                        disc_clone,
+                        disc_flag_clone,
+                    )
                 }) => res,
             };
 
@@ -245,6 +263,7 @@ mod win_impl {
                 &mut data_rx,
                 &events_tx,
                 &disconnect_notify,
+                &disconnect_flag,
                 &stop_notify,
             )
             .await;
@@ -273,13 +292,20 @@ mod win_impl {
         data_rx: &mut mpsc::Receiver<Vec<u8>>,
         events_tx: &broadcast::Sender<IncomingNotificationEvent>,
         disconnect_notify: &Arc<Notify>,
+        disconnect_flag: &Arc<AtomicBool>,
         stop_notify: &Arc<Notify>,
     ) -> bool {
+        if disconnect_flag.load(Ordering::Acquire) {
+            return false;
+        }
         let mut assembler = DataSourceAssembler::new();
         let mut pending_queue: VecDeque<NotificationSourceEvent> = VecDeque::new();
         let mut in_flight: Option<(NotificationSourceEvent, Instant)> = None;
 
         loop {
+            if disconnect_flag.load(Ordering::Acquire) {
+                return false;
+            }
             let timeout_tick = tokio::time::sleep(Duration::from_millis(250));
             tokio::pin!(timeout_tick);
 
@@ -412,9 +438,11 @@ mod win_impl {
 
     fn discover_and_connect(
         filter: Option<&str>,
+        status_tx: &watch::Sender<BleConnectionStatus>,
         notif_tx: mpsc::Sender<Vec<u8>>,
         data_tx: mpsc::Sender<Vec<u8>>,
         disconnect_notify: Arc<Notify>,
+        disconnect_flag: Arc<AtomicBool>,
     ) -> Result<ActiveGattHandles, BleConnectionStatus> {
         let selector = BluetoothLEDevice::GetDeviceSelectorFromPairingState(true)
             .map_err(|e| BleConnectionStatus::Error(format!("BLE selector failed: {e}")))?;
@@ -424,13 +452,15 @@ mod win_impl {
             .map_err(|e| BleConnectionStatus::Error(format!("BLE enumeration failed: {e}")))?;
 
         let count = devices.Size().unwrap_or(0);
+        tracing::info!(paired_ble_count = count, "enumerated paired BLE devices");
         if count == 0 {
-            return Err(BleConnectionStatus::Disconnected);
+            return Err(BleConnectionStatus::Error(
+                "Chưa có thiết bị BLE nào ghép đôi trong Windows Settings".to_string(),
+            ));
         }
 
-        let ancs_guid = GUID::from_u128(ANCS_SERVICE_GUID_U128);
-        let mut saw_missing_permission = false;
-
+        // Collect all paired devices, using `filter` only as a priority tie-breaker.
+        let mut candidates = Vec::with_capacity(count as usize);
         for idx in 0..count {
             let Ok(info) = devices.GetAt(idx) else {
                 continue;
@@ -442,36 +472,74 @@ mod win_impl {
                 .Name()
                 .map(|s| s.to_string_lossy())
                 .unwrap_or_else(|_| "iPhone".to_string());
+            let priority = filter
+                .map(|f| !name.to_lowercase().contains(f))
+                .unwrap_or(false);
+            candidates.push((priority, id, name));
+        }
+        candidates.sort_by_key(|(non_match, _, _)| *non_match);
 
-            if let Some(f) = filter {
-                if !name.to_lowercase().contains(f) {
+        let ancs_guid = GUID::from_u128(ANCS_SERVICE_GUID_U128);
+        let mut saw_missing_permission = false;
+        let mut last_probe_error: Option<String> = None;
+
+        for (_, id, name) in candidates {
+            let device = match BluetoothLEDevice::FromIdAsync(&id).and_then(|op| op.get()) {
+                Ok(dev) => dev,
+                Err(err) => {
+                    tracing::debug!(device_name = %name, error = %err, "FromIdAsync failed");
+                    last_probe_error = Some(format!("{name}: FromIdAsync ({err})"));
                     continue;
                 }
-            }
-
-            let Ok(device) = BluetoothLEDevice::FromIdAsync(&id).and_then(|op| op.get()) else {
-                continue;
             };
             let ble_address = device
                 .BluetoothAddress()
                 .map(format_ble_address)
                 .unwrap_or_else(|_| "00:00:00:00:00:00".to_string());
 
-            let Ok(svc_res) = device
+            tracing::info!(
+                device_name = %name,
+                ble_address = %ble_address,
+                "probing ANCS service (Uncached)"
+            );
+
+            let svc_res = match device
                 .GetGattServicesForUuidWithCacheModeAsync(ancs_guid, BluetoothCacheMode::Uncached)
                 .and_then(|op| op.get())
-            else {
-                continue;
+            {
+                Ok(res) => res,
+                Err(err) => {
+                    tracing::warn!(
+                        device_name = %name,
+                        ble_address = %ble_address,
+                        error = %err,
+                        "GetGattServicesForUuidWithCacheModeAsync failed"
+                    );
+                    last_probe_error = Some(format!("{name}: ANCS probe ({err})"));
+                    continue;
+                }
             };
 
             let status = svc_res
                 .Status()
                 .unwrap_or(GattCommunicationStatus::Unreachable);
             if status == GattCommunicationStatus::AccessDenied {
+                tracing::warn!(
+                    device_name = %name,
+                    ble_address = %ble_address,
+                    "ANCS AccessDenied: Share System Notifications may be disabled"
+                );
                 saw_missing_permission = true;
                 continue;
             }
             if status != GattCommunicationStatus::Success {
+                tracing::debug!(
+                    device_name = %name,
+                    ble_address = %ble_address,
+                    status = ?status,
+                    "ANCS service probe returned non-success status"
+                );
+                last_probe_error = Some(format!("{name}: ANCS status {status:?}"));
                 continue;
             }
 
@@ -479,30 +547,52 @@ mod win_impl {
                 continue;
             };
             if services.Size().unwrap_or(0) == 0 {
+                tracing::debug!(
+                    device_name = %name,
+                    ble_address = %ble_address,
+                    "ANCS service not present on device"
+                );
                 continue;
             }
             let Ok(service) = services.GetAt(0) else {
                 continue;
             };
 
+            let _ = status_tx.send(BleConnectionStatus::Connecting);
+            tracing::info!(
+                device_name = %name,
+                ble_address = %ble_address,
+                "found ANCS service; resolving characteristics"
+            );
+
             let notif_char = match resolve_char(&service, ANCS_NOTIFICATION_SOURCE_GUID_U128) {
                 Ok(c) => c,
-                Err(_) => continue,
+                Err(err) => {
+                    tracing::warn!(device_name = %name, error = %err, "failed to resolve Notification Source");
+                    last_probe_error = Some(format!("{name}: {err}"));
+                    continue;
+                }
             };
             let data_char = match resolve_char(&service, ANCS_DATA_SOURCE_GUID_U128) {
                 Ok(c) => c,
-                Err(_) => continue,
+                Err(err) => {
+                    tracing::warn!(device_name = %name, error = %err, "failed to resolve Data Source");
+                    last_probe_error = Some(format!("{name}: {err}"));
+                    continue;
+                }
             };
             let ctrl_char = match resolve_char(&service, ANCS_CONTROL_POINT_GUID_U128) {
                 Ok(c) => c,
-                Err(_) => continue,
+                Err(err) => {
+                    tracing::warn!(device_name = %name, error = %err, "failed to resolve Control Point");
+                    last_probe_error = Some(format!("{name}: {err}"));
+                    continue;
+                }
             };
 
             for ch in [&notif_char, &data_char, &ctrl_char] {
-                if ch
-                    .SetProtectionLevel(GattProtectionLevel::EncryptionRequired)
-                    .is_err()
-                {
+                if let Err(err) = ch.SetProtectionLevel(GattProtectionLevel::EncryptionRequired) {
+                    tracing::warn!(device_name = %name, error = %err, "SetProtectionLevel(EncryptionRequired) failed");
                     saw_missing_permission = true;
                 }
             }
@@ -521,11 +611,14 @@ mod win_impl {
                     },
                 );
             let Ok(data_token) = data_char.ValueChanged(&data_handler) else {
+                last_probe_error = Some(format!("{name}: Data Source ValueChanged hook failed"));
                 continue;
             };
-            if subscribe_notify(&data_char).is_err() {
+            if let Err(err) = subscribe_notify(&data_char) {
                 let _ = data_char.RemoveValueChanged(data_token);
+                tracing::warn!(device_name = %name, error = %err, "Data Source CCCD Notify failed");
                 saw_missing_permission = true;
+                last_probe_error = Some(format!("{name}: Data Source Notify ({err})"));
                 continue;
             }
 
@@ -543,23 +636,30 @@ mod win_impl {
                 );
             let Ok(notif_token) = notif_char.ValueChanged(&notif_handler) else {
                 let _ = data_char.RemoveValueChanged(data_token);
+                last_probe_error = Some(format!(
+                    "{name}: Notification Source ValueChanged hook failed"
+                ));
                 continue;
             };
-            if subscribe_notify(&notif_char).is_err() {
+            if let Err(err) = subscribe_notify(&notif_char) {
                 let _ = notif_char.RemoveValueChanged(notif_token);
                 let _ = data_char.RemoveValueChanged(data_token);
+                tracing::warn!(device_name = %name, error = %err, "Notification Source CCCD Notify failed");
                 saw_missing_permission = true;
+                last_probe_error = Some(format!("{name}: Notification Source Notify ({err})"));
                 continue;
             }
 
             let disc_c = Arc::clone(&disconnect_notify);
+            let disc_flag_c = Arc::clone(&disconnect_flag);
             let conn_handler =
                 TypedEventHandler::<BluetoothLEDevice, windows::core::IInspectable>::new(
                     move |sender, _| {
                         if let Some(dev) = sender.as_ref() {
                             if dev.ConnectionStatus() == Ok(BluetoothConnectionStatus::Disconnected)
                             {
-                                disc_c.notify_waiters();
+                                disc_flag_c.store(true, Ordering::Release);
+                                disc_c.notify_one();
                             }
                         }
                         Ok(())
@@ -568,6 +668,7 @@ mod win_impl {
             let Ok(conn_token) = device.ConnectionStatusChanged(&conn_handler) else {
                 let _ = notif_char.RemoveValueChanged(notif_token);
                 let _ = data_char.RemoveValueChanged(data_token);
+                last_probe_error = Some(format!("{name}: ConnectionStatusChanged hook failed"));
                 continue;
             };
 
@@ -587,8 +688,12 @@ mod win_impl {
 
         if saw_missing_permission {
             Err(BleConnectionStatus::MissingShareNotificationsPermission)
+        } else if let Some(detail) = last_probe_error {
+            Err(BleConnectionStatus::Error(detail))
         } else {
-            Err(BleConnectionStatus::Disconnected)
+            Err(BleConnectionStatus::Error(format!(
+                "Không tìm thấy dịch vụ Apple ANCS trên {count} thiết bị BLE đã ghép đôi"
+            )))
         }
     }
 

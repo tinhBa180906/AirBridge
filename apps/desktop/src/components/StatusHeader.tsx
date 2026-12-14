@@ -14,12 +14,14 @@ interface StatusHeaderProps {
 
 function formatBleLabel(status: BleConnectionStatus): {
   text: string;
+  title?: string;
   tone: string;
 } {
   switch (status.state) {
     case "CONNECTED":
       return {
         text: `BLE: ${status.detail.device_name}`,
+        title: `Đã kết nối ANCS (${status.detail.ble_address})`,
         tone: "border-emerald-700/70 bg-emerald-950/60 text-emerald-300"
       };
     case "SCANNING":
@@ -31,11 +33,13 @@ function formatBleLabel(status: BleConnectionStatus): {
     case "MISSING_SHARE_NOTIFICATIONS_PERMISSION":
       return {
         text: "BLE: Thiếu quyền Share System Notifications",
+        title: "Bật 'Share System Notifications' trong Cài đặt Bluetooth trên iPhone",
         tone: "border-red-700/70 bg-red-950/60 text-red-300"
       };
     case "ERROR":
       return {
-        text: "BLE: Lỗi kết nối",
+        text: `BLE: ${status.detail}`,
+        title: status.detail,
         tone: "border-red-700/70 bg-red-950/60 text-red-300"
       };
     case "DISCONNECTED":
@@ -70,10 +74,11 @@ export function StatusHeader({
         </div>
 
         <div
-          className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 ${bleBadge.tone}`}
+          title={bleBadge.title}
+          className={`inline-flex max-w-md items-center gap-1.5 rounded-full border px-3 py-1 ${bleBadge.tone}`}
         >
-          <Bluetooth className="h-3.5 w-3.5" />
-          <span>{bleBadge.text}</span>
+          <Bluetooth className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">{bleBadge.text}</span>
         </div>
 
         {dndEnabled && (

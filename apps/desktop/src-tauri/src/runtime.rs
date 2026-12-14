@@ -165,6 +165,13 @@ impl AppRuntimeState {
                 tokio::select! {
                     Ok(()) = status_rx.changed() => {
                         let status = status_rx.borrow().clone();
+                        if let airbridge_core::domain::events::BleConnectionStatus::Connected {
+                            ref ble_address,
+                            ..
+                        } = status
+                        {
+                            let _ = resolve_ios_device(&st1, ble_address).await;
+                        }
                         let _ = app1.emit("event://ble-status-changed", status);
                     }
                     Ok(ev) = events_rx.recv() => {

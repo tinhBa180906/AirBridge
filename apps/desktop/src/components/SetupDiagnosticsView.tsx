@@ -108,6 +108,13 @@ export function SetupDiagnosticsView({
 
   useEffect(() => {
     void runDiagnostics();
+    let unlisten: (() => void) | undefined;
+    void tauriApi.onBleStatusChanged(setBleStatus).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      unlisten?.();
+    };
   }, [runDiagnostics]);
 
   const handleReconnectBle = async () => {
@@ -427,8 +434,16 @@ export function SetupDiagnosticsView({
             </div>
             <div className="font-mono text-slate-300">
               {bleStatus.state === "CONNECTED"
-                ? `${bleStatus.detail.device_name} (${bleStatus.detail.ble_address})`
-                : bleStatus.state}
+                ? `Đã kết nối: ${bleStatus.detail.device_name} (${bleStatus.detail.ble_address})`
+                : bleStatus.state === "ERROR"
+                  ? `Lỗi: ${bleStatus.detail}`
+                  : bleStatus.state === "MISSING_SHARE_NOTIFICATIONS_PERMISSION"
+                    ? "Thiếu quyền Share System Notifications trên iPhone"
+                    : bleStatus.state === "SCANNING"
+                      ? "Đang tìm iPhone đã ghép đôi..."
+                      : bleStatus.state === "CONNECTING"
+                        ? "Đang kết nối dịch vụ Apple ANCS..."
+                        : "Ngắt kết nối (DISCONNECTED)"}
             </div>
             <div className="flex items-center justify-between gap-2 pt-1">
               <span className="text-slate-400">
